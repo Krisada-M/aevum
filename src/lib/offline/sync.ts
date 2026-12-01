@@ -7,6 +7,14 @@ import {
   updateMutationStatus,
 } from './mutation-queue';
 
+function serializeValue(val: unknown): string {
+  if (typeof val === 'object') return JSON.stringify(val);
+  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean')
+    return String(val);
+
+  return '';
+}
+
 export async function syncPendingMutations(): Promise<{
   synced: number;
   failed: number;
@@ -25,12 +33,7 @@ export async function syncPendingMutations(): Promise<{
         const formData = new FormData();
         for (const [key, val] of Object.entries(mutation.payload)) {
           if (val != null) {
-            formData.set(
-              key,
-              typeof val === 'object'
-                ? JSON.stringify(val)
-                : String(val as string | number | boolean),
-            );
+            formData.set(key, serializeValue(val));
           }
         }
         const result = await createTaskAction(formData);

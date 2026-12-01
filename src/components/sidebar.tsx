@@ -21,6 +21,7 @@ interface SidebarProps {
 
 const navLinks = [
   { href: '/tasks', label: 'Tasks' },
+  { href: '/memory', label: 'Memory' },
   { href: '/agent-keys', label: 'Agent Keys' },
 ];
 

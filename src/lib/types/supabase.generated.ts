@@ -806,7 +806,6 @@ export type Database = {
     Functions: {
       aggregate_workspace_usage: { Args: never; Returns: number };
       auto_archive_stale_tasks: { Args: never; Returns: number };
-      check_auth_rate_limit: { Args: { p_ip: string }; Returns: number };
       cleanup_auth_rate_limits: { Args: never; Returns: undefined };
       cleanup_dead_webhooks: { Args: never; Returns: number };
       cleanup_event_log: { Args: never; Returns: number };
@@ -1021,8 +1020,6 @@ export type Database = {
         };
       };
       get_user_workspace_ids: { Args: never; Returns: string[] };
-      increment_auth_rate_limit: { Args: { p_ip: string }; Returns: number };
-      increment_rate_limit: { Args: { p_key_id: string }; Returns: number };
       increment_user_rate_limit: {
         Args: { p_user_id: string };
         Returns: number;

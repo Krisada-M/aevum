@@ -730,7 +730,7 @@ describe('Agent Key Actions', () => {
     it('returns success on valid update', async () => {
       authenticatedUser();
       const { updateAgentKeyPermissions } = await import('@/lib/services/agent-keys');
-      vi.mocked(updateAgentKeyPermissions).mockResolvedValue(undefined as never);
+      vi.mocked(updateAgentKeyPermissions).mockResolvedValue(undefined);
 
       const { updateAgentKeyPermissionsAction } = await import('../agent-key-actions');
       const result = await updateAgentKeyPermissionsAction({

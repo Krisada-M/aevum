@@ -50,7 +50,7 @@ export const taskUpdateSchema = z
       const { id, version, ...fields } = data;
       return Object.keys(fields).length > 0;
     },
-    { message: 'At least one field to update is required' },
+    { error: 'At least one field to update is required' },
   );
 
 export const agentKeySchema = z.object({

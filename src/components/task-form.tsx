@@ -64,12 +64,12 @@ export function TaskForm({
             id: task.id,
             version: task.version,
             projectId,
-            departmentId: (formData.get('departmentId') as string | null) ?? null,
-            priority: formData.get('priority') as string,
-            description: formData.get('description') as string,
-            notes: (formData.get('notes') as string | null) ?? null,
-            dueDate: (formData.get('dueDate') as string | null) ?? null,
-            status: formData.get('status') as string,
+            departmentId: formData.get('departmentId') ?? null,
+            priority: formData.get('priority'),
+            description: formData.get('description'),
+            notes: formData.get('notes') ?? null,
+            dueDate: formData.get('dueDate') ?? null,
+            status: formData.get('status'),
           },
         });
       } else {

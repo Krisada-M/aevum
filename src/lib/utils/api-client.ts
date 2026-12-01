@@ -10,5 +10,5 @@ export async function apiGet<T>(url: string, signal?: AbortSignal): Promise<T | 
     throw new Error(message);
   }
   const json = (await res.json()) as { data?: T };
-  return json.data as T;
+  return json.data;
 }

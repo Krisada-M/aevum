@@ -37,7 +37,7 @@ describe('Sidebar', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders nav links for Tasks and Agent Keys', () => {
+  it('renders task, memory, and agent management links', () => {
     vi.stubGlobal('fetch', mockFetch({ '/api/projects': [], '/api/departments': [] }));
 
     render(<Sidebar userEmail="test@example.com" />);
@@ -45,6 +45,7 @@ describe('Sidebar', () => {
     const tasksLink = screen.getByText('Tasks');
     expect(tasksLink).toBeInTheDocument();
     expect(tasksLink.closest('a')).toHaveAttribute('href', '/tasks');
+    expect(screen.getByRole('link', { name: 'Memory' })).toHaveAttribute('href', '/memory');
 
     const agentKeysLink = screen.getByText('Agent Keys');
     expect(agentKeysLink).toBeInTheDocument();

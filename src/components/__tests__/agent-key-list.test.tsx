@@ -48,7 +48,7 @@ describe('AgentKeyList', () => {
   it('renders loading state initially', () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(() => new Promise(() => {})) as unknown as typeof globalThis.fetch,
+      vi.fn(() => new Promise(() => {})),
     );
 
     render(<AgentKeyList />);
@@ -113,7 +113,7 @@ describe('AgentKeyList', () => {
   it('renders Create Key button', () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(() => new Promise(() => {})) as unknown as typeof globalThis.fetch,
+      vi.fn(() => new Promise(() => {})),
     );
 
     render(<AgentKeyList />);

@@ -73,7 +73,7 @@ describe('TaskTable', () => {
     // Fetch never resolves, so we stay in loading state
     vi.stubGlobal(
       'fetch',
-      vi.fn(() => new Promise(() => {})) as unknown as typeof globalThis.fetch,
+      vi.fn(() => new Promise(() => {})),
     );
 
     render(<TaskTable projectId="proj-1" />);
@@ -151,7 +151,7 @@ describe('TaskTable', () => {
   it('renders filter controls', () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(() => new Promise(() => {})) as unknown as typeof globalThis.fetch,
+      vi.fn(() => new Promise(() => {})),
     );
 
     render(<TaskTable projectId="proj-1" />);

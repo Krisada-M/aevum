@@ -1,23 +1,46 @@
 import { createServerClient } from '@supabase/ssr';
 import { type NextRequest, NextResponse } from 'next/server';
+import { env } from '@/lib/env';
+
+const supabaseOrigin = new URL(env.NEXT_PUBLIC_SUPABASE_URL).origin;
+const isDevelopment = process.env.NODE_ENV === 'development';
 
 export async function updateSession(request: NextRequest) {
-  let supabaseResponse = NextResponse.next({ request });
+  const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
+  const devScripts = isDevelopment ? " 'unsafe-eval'" : '';
+  const csp = [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${devScripts}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "font-src 'self'",
+    `connect-src 'self' ${supabaseOrigin}`,
+    "worker-src 'self'",
+  ].join('; ');
+  function nextWithPolicy() {
+    const headers = new Headers(request.headers);
+    headers.set('Content-Security-Policy', csp);
+    const response = NextResponse.next({ request: { headers } });
+    response.headers.set('Content-Security-Policy', csp);
+
+    return response;
+  }
+  let supabaseResponse = nextWithPolicy();
 
   const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
+    env.NEXT_PUBLIC_SUPABASE_URL,
+    env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
     {
       cookies: {
         getAll() {
           return request.cookies.getAll();
         },
         setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
-          supabaseResponse = NextResponse.next({ request });
-          cookiesToSet.forEach(({ name, value, options }) =>
-            supabaseResponse.cookies.set(name, value, options),
-          );
+          for (const { name, value } of cookiesToSet) request.cookies.set(name, value);
+          supabaseResponse = nextWithPolicy();
+          for (const { name, value, options } of cookiesToSet) {
+            supabaseResponse.cookies.set(name, value, options);
+          }
         },
       },
     },
@@ -51,23 +74,6 @@ export async function updateSession(request: NextRequest) {
       return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
     }
   }
-
-  // Generate CSP nonce and set header for layout to read
-  const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
-  supabaseResponse.headers.set('x-nonce', nonce);
-
-  // Set nonce-based CSP (script-src uses nonce, style-src keeps unsafe-inline for Sonner)
-  const csp = [
-    "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
-    "font-src 'self'",
-    "connect-src 'self' https://*.supabase.co",
-    "worker-src 'self'",
-  ].join('; ');
-
-  supabaseResponse.headers.set('Content-Security-Policy', csp);
 
   return supabaseResponse;
 }
