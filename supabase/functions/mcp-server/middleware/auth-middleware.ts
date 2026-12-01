@@ -1,8 +1,6 @@
 import type { Context, Next } from 'hono'
-import { parseAgentKey, authenticateAgent } from '../../_shared/auth.ts'
-import { createServiceClient } from '../../_shared/supabase-client.ts'
-import { recordAuthFailure } from '../../_shared/auth-rate-limit.ts'
-import type { WritBaseError } from '../../_shared/errors.ts'
+import { authenticateAgent, countAuthFailures } from '../task-rpc.ts'
+import { inactiveKeyError, unauthorizedError } from '../../_shared/errors.ts'
 import type { AgentContext } from '../../_shared/types.ts'
 import { logger } from '../../_shared/logger.ts'
 import { getClientIp } from './pre-auth-rate-limit-middleware.ts'
@@ -18,8 +16,7 @@ type AppEnv = {
  * Hono middleware that authenticates every request using agent keys.
  *
  * Extracts the `Authorization: Bearer wb_...` header, verifies the key
- * via `parseAgentKey` + `authenticateAgent`, and attaches the resulting
- * `AgentContext` to the Hono context as `agentContext`.
+ * in PostgreSQL, and attaches the authorized AgentContext.
  */
 export async function authMiddleware(c: Context<AppEnv>, next: Next) {
   const authHeader = c.req.header('Authorization')
@@ -39,23 +36,19 @@ export async function authMiddleware(c: Context<AppEnv>, next: Next) {
   }
 
   try {
-    const { keyId, secret } = parseAgentKey(authHeader)
-    const supabase = createServiceClient()
-    const agentContext = await authenticateAgent(supabase, keyId, secret)
+    const agentContext = await authenticateAgent(authHeader)
     c.set('agentContext', agentContext)
     logger.info('Agent authenticated', { request_id: c.get('requestId'), agent_key_id: agentContext.keyId, role: agentContext.role })
-    await next()
   } catch (err) {
     // Record auth failure for pre-auth rate limiting (fire-and-forget)
     const ip = getClientIp(c)
-    const supabase = createServiceClient()
-    recordAuthFailure(supabase, ip).catch(() => {})
+    countAuthFailures(ip, true).catch(() => {
+      logger.warn('Failed to record auth failure', { request_id: c.get('requestId') })
+    })
 
-    // WritBaseError instances have a `code` property
-    const wbErr = err as WritBaseError
-    if (wbErr.code) {
-      const status = wbErr.code === 'inactive_agent_key' ? 403 : 401
-      return c.json({ error: wbErr }, status)
+    if (typeof err === 'object' && err !== null && 'code' in err) {
+      if (err.code === 'inactive_agent_key') return c.json({ error: inactiveKeyError() }, 403)
+      if (err.code === 'unauthorized_agent_key') return c.json({ error: unauthorizedError() }, 401)
     }
     // Unexpected error
     logger.error('Auth middleware error', { request_id: c.get('requestId'), error: String(err) })
@@ -71,4 +64,6 @@ export async function authMiddleware(c: Context<AppEnv>, next: Next) {
       401
     )
   }
+
+  await next()
 }

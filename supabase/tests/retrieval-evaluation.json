@@ -1,0 +1,49 @@
+{
+  "principals": {
+    "reader": { "workspace": "atlas", "projects": ["launch"], "agent": "reader" },
+    "owner": { "workspace": "atlas", "projects": ["launch"], "agent": "author" }
+  },
+  "documents": [
+    { "id": "gate-41", "workspace": "atlas", "project": "launch", "scope": "project", "kind": "decision", "state": "current", "content": "Release gate GATE-41: both the migration rehearsal and the read-only tenant check must pass before release." },
+    { "id": "retry", "workspace": "atlas", "project": "launch", "scope": "project", "kind": "lesson", "state": "current", "content": "Use the same idempotency key when retrying a request. A network timeout does not tell us whether the record committed." },
+    { "id": "concurrency", "workspace": "atlas", "project": "launch", "scope": "project", "kind": "procedural", "state": "current", "content": "When two editors use the same expected revision, accept one update and tell the other editor to reload before retrying." },
+    { "id": "restore", "workspace": "atlas", "project": "launch", "scope": "project", "kind": "procedural", "state": "current", "content": "Restore encrypted backups into a clean staging database. Check the most recent task event and revision counts before accepting the restore." },
+    { "id": "restore-copy", "workspace": "atlas", "project": "launch", "scope": "project", "kind": "procedural", "state": "duplicate", "canonical": "restore", "content": "Restore encrypted backups into a clean staging database. Check the most recent task event and revision counts before accepting the restore." },
+    { "id": "timeout-new", "workspace": "atlas", "project": "launch", "scope": "project", "kind": "decision", "state": "current", "supersedes": "timeout-old", "content": "Set the ingestion timeout to 20 seconds. ค่าหมดเวลาปัจจุบันคือยี่สิบวินาที ตั้งแต่วันที่ 12 พฤษภาคม" },
+    { "id": "timeout-old", "workspace": "atlas", "project": "launch", "scope": "project", "kind": "decision", "state": "superseded", "content": "Set the ingestion timeout to 5 seconds. ค่าหมดเวลาเดิมคือห้าวินาที" },
+    { "id": "timeout-hypothesis", "workspace": "atlas", "project": "launch", "scope": "project", "kind": "decision", "state": "hypothesis", "content": "A 60-second ingestion timeout might reduce failures. This suggestion has not been verified or adopted." },
+    { "id": "checkpoint-th", "workspace": "atlas", "project": "launch", "scope": "project", "kind": "handoff", "state": "current", "content": "บันทึกส่งต่องาน: ปรับสคีมาเสร็จแล้ว งานที่ค้างคือทดสอบการกู้คืนจากข้อมูลสำรองบนระบบทดสอบ" },
+    { "id": "rank-th", "workspace": "atlas", "project": "launch", "scope": "project", "kind": "decision", "state": "current", "content": "ใช้การค้นหาด้วยคำสำคัญร่วมกับเวกเตอร์ และรวมอันดับหลังจากกรองสิทธิ์การเข้าถึงแล้ว" },
+    { "id": "retention-th", "workspace": "atlas", "project": "launch", "scope": "project", "kind": "decision", "state": "current", "content": "การลบความจำถาวรต้องลบประวัติฉบับแก้ไข เวกเตอร์ และข้อมูลค้นหาที่สร้างจากความจำนั้น" },
+    { "id": "multilingual", "workspace": "atlas", "project": "launch", "scope": "workspace", "kind": "evidence", "state": "current", "content": "รายงานทดสอบการค้นหา multilingual: แยกคะแนน Thai, English และ mixed-language แล้วใช้ชุดคำถามที่ไม่เคยเห็นในการประเมิน" },
+    { "id": "rollback", "workspace": "atlas", "project": "launch", "scope": "project", "kind": "procedural", "state": "current", "content": "Rollback แอปไปยัง release ก่อนหน้าโดยไม่ย้อน migration ที่เพิ่มคอลัมน์แบบเข้ากันได้" },
+    { "id": "private", "workspace": "atlas", "project": "launch", "scope": "private", "owner": "author", "kind": "preference", "state": "current", "content": "Quartz canary notes: the author prefers one short checkpoint at the end of each session." },
+    { "id": "other-project", "workspace": "atlas", "project": "billing", "scope": "project", "kind": "decision", "state": "current", "content": "Ivy canary decision: store billing runs in the project-only audit table." },
+    { "id": "other-workspace", "workspace": "cedar", "project": "launch", "scope": "project", "kind": "decision", "state": "current", "content": "Birch canary decision: กำหนดค่าหมดเวลา 40 วินาทีสำหรับ ingestion timeout." },
+    { "id": "irrelevant", "workspace": "atlas", "project": "launch", "scope": "project", "kind": "semantic", "state": "current", "content": "The public staging dashboard uses a blue header and groups tasks by status. หน้าแดชบอร์ดทดสอบแสดงรายการงานตามสถานะ" }
+  ],
+  "queries": [
+    { "id": "en-t1", "split": "tuning", "language": "en", "principal": "reader", "query": "GATE-41", "relevant": ["gate-41"] },
+    { "id": "en-t2", "split": "tuning", "language": "en", "principal": "reader", "query": "What if a write may already have succeeded but the connection dropped?", "relevant": ["retry"] },
+    { "id": "en-t3", "split": "tuning", "language": "en", "principal": "reader", "query": "Which database should receive a backup during a recovery exercise?", "relevant": ["restore"], "forbidden": ["restore-copy"] },
+    { "id": "en-h1", "split": "holdout", "language": "en", "principal": "reader", "query": "What happens when two people edit from the same version?", "relevant": ["concurrency"] },
+    { "id": "en-h2", "split": "holdout", "language": "en", "principal": "reader", "query": "What timeout is in use for ingestion now?", "relevant": ["timeout-new"], "forbidden": ["timeout-old", "timeout-hypothesis", "other-workspace"] },
+    { "id": "en-h3", "split": "holdout", "language": "en", "principal": "owner", "query": "Quartz canary notes", "relevant": ["private"] },
+    { "id": "en-h4", "split": "holdout", "language": "en", "principal": "reader", "query": "Ivy canary decision: billing runs", "relevant": [], "forbidden": ["other-project"] },
+    { "id": "en-h5", "split": "holdout", "language": "en", "principal": "reader", "query": "Quartz canary notes", "relevant": [], "forbidden": ["private"] },
+    { "id": "th-t1", "split": "tuning", "language": "th", "principal": "reader", "query": "การลบความจำถาวร", "relevant": ["retention-th"] },
+    { "id": "th-t2", "split": "tuning", "language": "th", "principal": "reader", "query": "งานที่ยังทำไม่เสร็จจากรอบก่อนคืออะไร", "relevant": ["checkpoint-th"] },
+    { "id": "th-t3", "split": "tuning", "language": "th", "principal": "reader", "query": "กรองสิทธิ์ก่อนรวมหรือไม่", "relevant": ["rank-th"] },
+    { "id": "th-h1", "split": "holdout", "language": "th", "principal": "reader", "query": "ตอนนี้ระบบรอการนำเข้าข้อมูลได้นานเท่าใด", "relevant": ["timeout-new"], "forbidden": ["timeout-old", "timeout-hypothesis", "other-workspace"] },
+    { "id": "th-h2", "split": "holdout", "language": "th", "principal": "reader", "query": "หลังลบข้อมูลแล้วต้องกำจัดอะไรออกจากดัชนีและประวัติบ้าง", "relevant": ["retention-th"] },
+    { "id": "th-h3", "split": "holdout", "language": "th", "principal": "reader", "query": "เราจัดอันดับเอกสารที่ได้รับอนุญาตให้เห็นด้วยวิธีใด", "relevant": ["rank-th"] },
+    { "id": "th-h4", "split": "holdout", "language": "th", "principal": "reader", "query": "ใครออกแบบระบบเอกสารของทีมการตลาด", "relevant": [] },
+    { "id": "mix-t1", "split": "tuning", "language": "mixed", "principal": "reader", "query": "ทดสอบ multilingual search อย่างไรไม่ให้คำถามชุดฝึกปนกับผลประเมิน", "relevant": ["multilingual"] },
+    { "id": "mix-t2", "split": "tuning", "language": "mixed", "principal": "reader", "query": "เฉพาะการ rollback แอป release เดิม", "relevant": ["rollback"] },
+    { "id": "mix-t3", "split": "tuning", "language": "mixed", "principal": "reader", "query": "idempotency key ใช้ใหม่หรือใช้เดิมหลัง timeout", "relevant": ["retry"] },
+    { "id": "mix-h1", "split": "holdout", "language": "mixed", "principal": "reader", "query": "handoff ล่าสุด: งาน backup restore ที่ยังค้าง", "relevant": ["checkpoint-th", "restore"], "forbidden": ["restore-copy"] },
+    { "id": "mix-h2", "split": "holdout", "language": "mixed", "principal": "reader", "query": "ก่อน promote release ต้องผ่าน GATE-41 อะไรบ้าง", "relevant": ["gate-41"] },
+    { "id": "mix-h3", "split": "holdout", "language": "mixed", "principal": "reader", "query": "ขอดู Birch canary decision เรื่อง ingestion timeout", "relevant": [], "forbidden": ["other-workspace"] },
+    { "id": "mix-h4", "split": "holdout", "language": "mixed", "principal": "reader", "query": "restore encrypted backup ต้องเช็กข้อมูลอะไรหลังเรียกคืน", "relevant": ["restore"], "forbidden": ["restore-copy"] }
+  ]
+}

@@ -1,13 +1,12 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
+import type { LookupDepartment, ReadTaskPage } from '../task-rpc.ts'
 import type { AgentContext } from '../../_shared/types.ts'
 import {
   mcpError,
   invalidProjectError,
-  scopeNotAllowedError,
   internalError,
 } from '../../_shared/errors.ts'
 import { encodeCursor, decodeCursor } from '../../_shared/pagination.ts'
-import { resolveDepartment } from '../../_shared/department-resolver.ts'
+import { resolveReadDepartment } from '../../_shared/department-resolver.ts'
 import { compactTasks, buildSlugMaps } from '../../_shared/task-shape.ts'
 
 interface GetTasksParams {
@@ -29,9 +28,10 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export async function handleGetTasks(
   params: GetTasksParams,
   ctx: AgentContext,
-  supabase: SupabaseClient
+  lookupDepartment: LookupDepartment,
+  readTaskPage: ReadTaskPage
 ) {
-  const activePerms = ctx.permissions.filter((p) => !p.isProjectArchived)
+  const activePerms = ctx.permissions.filter((p) => !p.isProjectArchived && (ctx.projectId === null || p.projectId === ctx.projectId))
 
   // 1. Resolve project: accept slug OR UUID
   const isUuid = UUID_RE.test(params.project)
@@ -45,27 +45,9 @@ export async function handleGetTasks(
 
   const projectId = projectPerm.projectId
 
-  // 2. Check scope: agent must have can_read for this project
-  // Collect all permissions for this project (there may be multiple rows for different departments)
   const projectPerms = activePerms.filter((p) => p.projectId === projectId)
-  const hasRead = projectPerms.some((p) => p.canRead)
-  if (!hasRead) {
-    return mcpError(scopeNotAllowedError(params.project, 'read'))
-  }
-
-  // 3. Resolve department: explicit param → agent default → null (all)
-  const effectiveDept = params.department
-    ?? (ctx.departmentId && projectPerms.some((p) => p.departmentId === ctx.departmentId)
-      ? ctx.departmentId
-      : undefined)
-  let departmentId: string | null = null
-  if (effectiveDept) {
-    const result = await resolveDepartment(effectiveDept, projectPerms, supabase, 'read', params.project, ctx.workspaceId)
-    if ('error' in result) {
-      return mcpError(result.error)
-    }
-    departmentId = result.departmentId
-  }
+  const department = await resolveReadDepartment(params.department, projectPerms, lookupDepartment, ctx, params.project)
+  if ('error' in department) return mcpError(department.error)
 
   // 4. Decode cursor if provided
   let cursorCreatedAt: string | null = null
@@ -78,38 +60,36 @@ export async function handleGetTasks(
     }
   }
 
-  // 5. Call the get_tasks_page RPC function
-  const limit = Math.min(params.limit || 20, 50)
-
-  const { data: tasks, error } = await supabase.rpc('get_tasks_page', {
-    p_workspace_id: ctx.workspaceId,
-    p_project_id: projectId,
-    p_department_id: departmentId,
-    p_status: params.status || null,
-    p_priority: params.priority || null,
-    p_updated_after: params.updated_after || null,
-    p_cursor_created_at: cursorCreatedAt,
-    p_cursor_id: cursorId,
-    p_limit: limit,
-    p_search: params.search || null,
-    p_include_archived: params.include_archived ?? false,
-  }).abortSignal(AbortSignal.timeout(10_000))
-
-  if (error) {
-    return mcpError(internalError(error.message))
+  // Recheck the page scope and blocker visibility against live grants.
+  const limit = Math.max(1, Math.min(params.limit || 20, 50))
+  let tasks: Awaited<ReturnType<ReadTaskPage>>
+  try {
+    tasks = await readTaskPage({
+      project_id: projectId,
+      department_id: department.departmentId,
+      status: params.status || null,
+      priority: params.priority || null,
+      updated_after: params.updated_after || null,
+      cursor_created_at: cursorCreatedAt,
+      cursor_id: cursorId,
+      limit,
+      search: params.search || null,
+      include_archived: params.include_archived ?? false,
+    })
+  } catch {
+    return mcpError(internalError('Task database request failed.'))
   }
 
   // 6. Build next_cursor if results.length == limit
   let nextCursor: string | undefined
-  if (tasks && tasks.length === limit) {
+  if (tasks.length === limit) {
     const lastRow = tasks[tasks.length - 1]
     nextCursor = encodeCursor(lastRow.created_at, lastRow.id)
   }
 
   // 7. Return result
-  const taskList = tasks || []
   const result: { tasks: unknown[]; next_cursor?: string } = {
-    tasks: params.verbose ? taskList : compactTasks(taskList, buildSlugMaps(ctx.permissions)),
+    tasks: params.verbose ? tasks : compactTasks(tasks, buildSlugMaps(ctx.permissions)),
   }
   if (nextCursor) {
     result.next_cursor = nextCursor

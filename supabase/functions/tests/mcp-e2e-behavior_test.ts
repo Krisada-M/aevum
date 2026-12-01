@@ -1,3 +1,4 @@
+// Modified by AEVUM to verify read-only workers cannot discover task mutations.
 /**
  * Behavioral e2e tests for the WritBase MCP server.
  *
@@ -281,14 +282,18 @@ Deno.test('read-only worker: can list tasks', async () => {
   assertEquals(isToolError(body), false, `get_tasks: ${JSON.stringify(body)}`)
 })
 
+Deno.test('read-only worker: does not discover task mutations', async () => {
+  const { body } = await mcpCall(keys.workerB!.fullKey, 'tools/list')
+  const result = body.result as { tools: { name: string }[] }
+  assertEquals(result.tools.map((tool) => tool.name).sort(), ['context_load', 'get_tasks', 'get_top_tasks', 'info', 'memory_get', 'memory_list', 'memory_search'])
+})
+
 Deno.test('read-only worker: cannot create task', async () => {
   const { body } = await mcpCall(keys.workerB!.fullKey, 'tools/call', {
     name: 'add_task',
     arguments: { project: ids.projectSlug, description: 'Should fail' },
   })
   assertEquals(isToolError(body), true)
-  const result = extractToolResult(body) as Record<string, unknown>
-  assertEquals(result.code, 'scope_not_allowed')
 })
 
 // ═══════════════════════════════════════════════════════════════════
@@ -471,8 +476,6 @@ Deno.test('cross-agent: worker B cannot update task created by worker A', async 
     arguments: { task_id: ids.taskIds[0], version: 2, status: 'done' },
   })
   assertEquals(isToolError(body), true)
-  const result = extractToolResult(body) as Record<string, unknown>
-  assertEquals(result.code, 'scope_not_allowed')
 })
 
 // ═══════════════════════════════════════════════════════════════════

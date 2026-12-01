@@ -1,12 +1,11 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
+import type { LookupDepartment, ReadTopTasks } from '../task-rpc.ts'
 import type { AgentContext } from '../../_shared/types.ts'
 import {
   mcpError,
   invalidProjectError,
-  scopeNotAllowedError,
   internalError,
 } from '../../_shared/errors.ts'
-import { resolveDepartment } from '../../_shared/department-resolver.ts'
+import { resolveReadDepartment } from '../../_shared/department-resolver.ts'
 import { compactTasks, buildSlugMaps } from '../../_shared/task-shape.ts'
 
 interface GetTopTasksParams {
@@ -22,9 +21,10 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export async function handleGetTopTasks(
   params: GetTopTasksParams,
   ctx: AgentContext,
-  supabase: SupabaseClient
+  lookupDepartment: LookupDepartment,
+  readTopTasks: ReadTopTasks
 ) {
-  const activePerms = ctx.permissions.filter((p) => !p.isProjectArchived)
+  const activePerms = ctx.permissions.filter((p) => !p.isProjectArchived && (ctx.projectId === null || p.projectId === ctx.projectId))
 
   // 1. Resolve project
   const isUuid = UUID_RE.test(params.project)
@@ -38,41 +38,23 @@ export async function handleGetTopTasks(
 
   const projectId = projectPerm.projectId
   const projectPerms = activePerms.filter((p) => p.projectId === projectId)
-  const hasRead = projectPerms.some((p) => p.canRead)
-  if (!hasRead) {
-    return mcpError(scopeNotAllowedError(params.project, 'read'))
+  const department = await resolveReadDepartment(params.department, projectPerms, lookupDepartment, ctx, params.project)
+  if ('error' in department) return mcpError(department.error)
+
+  const limit = Math.max(1, Math.min(params.limit || 10, 25))
+  let tasks: Awaited<ReturnType<ReadTopTasks>>
+  try {
+    tasks = await readTopTasks({
+      project_id: projectId,
+      department_id: department.departmentId,
+      status: params.status || null,
+      limit,
+    })
+  } catch {
+    return mcpError(internalError('Task database request failed.'))
   }
 
-  // 2. Resolve department: explicit param → agent default → null (all)
-  const effectiveDept = params.department
-    ?? (ctx.departmentId && projectPerms.some((p) => p.departmentId === ctx.departmentId)
-      ? ctx.departmentId
-      : undefined)
-  let departmentId: string | null = null
-  if (effectiveDept) {
-    const result = await resolveDepartment(effectiveDept, projectPerms, supabase, 'read', params.project, ctx.workspaceId)
-    if ('error' in result) {
-      return mcpError(result.error)
-    }
-    departmentId = result.departmentId
-  }
-
-  // 3. Call RPC
-  const limit = Math.min(params.limit || 10, 25)
-  const { data: tasks, error } = await supabase.rpc('get_top_tasks', {
-    p_workspace_id: ctx.workspaceId,
-    p_project_id: projectId,
-    p_department_id: departmentId,
-    p_status: params.status || null,
-    p_limit: limit,
-  }).abortSignal(AbortSignal.timeout(10_000))
-
-  if (error) {
-    return mcpError(internalError(error.message))
-  }
-
-  const taskList = tasks || []
   return {
-    content: [{ type: 'text' as const, text: JSON.stringify({ tasks: params.verbose ? taskList : compactTasks(taskList, buildSlugMaps(ctx.permissions)) }) }],
+    content: [{ type: 'text' as const, text: JSON.stringify({ tasks: params.verbose ? tasks : compactTasks(tasks, buildSlugMaps(ctx.permissions)) }) }],
   }
 }

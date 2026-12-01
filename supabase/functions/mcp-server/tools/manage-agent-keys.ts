@@ -1,11 +1,10 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AgentContext } from '../../_shared/types.ts'
 import { generateAgentKey } from '../../_shared/auth.ts'
-import { mcpError, insufficientManagerScopeError, selfModificationDeniedError, validationError } from '../../_shared/errors.ts'
-import { logEvent } from '../../_shared/event-log.ts'
+import { internalError, insufficientManagerScopeError, mcpError, selfModificationDeniedError, validationError } from '../../_shared/errors.ts'
+import type { ManageAgentKeys } from '../task-rpc.ts'
 
 interface ManageAgentKeysParams {
-  action: string
+  action: Parameters<ManageAgentKeys>[0]
   key_id?: string
   name?: string
   role?: string
@@ -17,321 +16,56 @@ interface ManageAgentKeysParams {
   cursor?: string
 }
 
-export async function handleManageAgentKeys(
-  params: ManageAgentKeysParams,
-  ctx: AgentContext,
-  supabase: SupabaseClient
-) {
+export async function handleManageAgentKeys(params: ManageAgentKeysParams, ctx: AgentContext, manageKeys: ManageAgentKeys) {
   if (ctx.role !== 'manager') return mcpError(insufficientManagerScopeError())
 
-  switch (params.action) {
-    case 'list':
-      return await listKeys(ctx, supabase, params.limit, params.cursor)
-    case 'create':
-      return await createKey(params, ctx, supabase)
-    case 'update':
-      return await updateKey(params, ctx, supabase)
-    case 'deactivate':
-      return await deactivateKey(params, ctx, supabase)
-    case 'rotate':
-      return await rotateKey(params, ctx, supabase)
-    default:
-      return mcpError(validationError({ action: `Invalid action: ${params.action}` }))
+  const { action, key_id, name, special_prompt, is_active, project_id, department_id, limit, cursor } = params
+  if (action !== 'list' && action !== 'create') {
+    if (!key_id) return mcpError(validationError({ key_id: `key_id is required for ${action}.` }))
+    if (key_id === ctx.keyId) return mcpError(selfModificationDeniedError())
   }
-}
-
-async function listKeys(ctx: AgentContext, supabase: SupabaseClient, limit = 20, cursor?: string) {
-  const pageLimit = Math.min(limit, 50)
-  let query = supabase
-    .from('agent_keys')
-    .select('id, name, role, key_prefix, is_active, special_prompt, created_at, last_used_at, created_by, project_id, department_id')
-    .eq('workspace_id', ctx.workspaceId)
-    .order('created_at', { ascending: false })
-    .limit(pageLimit)
-
-  if (cursor) {
-    // Cursor is the created_at of the last item from previous page
-    query = query.lt('created_at', cursor)
+  if (action === 'create' && !name?.trim()) return mcpError(validationError({ name: 'Name is required when creating a key.' }))
+  if (action === 'create' && params.role === 'manager') {
+    return mcpError({ code: 'validation_error', message: 'Managers can only create worker keys.', recovery: 'Set role to "worker" or omit it.' })
+  }
+  if (action === 'update' && [name, special_prompt, is_active, project_id, department_id].every(value => value === undefined)) {
+    return mcpError(validationError({ _: 'No fields to update.' }))
   }
 
-  const { data, error } = await query.abortSignal(AbortSignal.timeout(10_000))
-
-  if (error) {
-    return mcpError({ code: 'internal_error', message: error.message })
+  const minted = action === 'create' || action === 'rotate' ? await generateAgentKey() : undefined
+  let fields: Parameters<ManageAgentKeys>[2] = {}
+  if (action === 'list') fields = { limit, cursor }
+  if (action === 'create' || action === 'update') fields = { name, special_prompt, project_id, department_id }
+  if (action === 'update' && is_active !== undefined) fields.is_active = is_active
+  if (minted) {
+    fields.key_hash = minted.keyHash
+    fields.key_prefix = minted.keyPrefix
   }
 
-  const result: { keys: unknown[]; next_cursor?: string } = { keys: data ?? [] }
-  if (data && data.length === pageLimit) {
-    result.next_cursor = data[data.length - 1].created_at
+  const { data, error } = await manageKeys(action, action === 'create' ? minted?.keyId ?? null : key_id ?? null, fields)
+  if (error?.code === '42501') return mcpError(insufficientManagerScopeError())
+  if (error?.message === 'self_modification_denied') return mcpError(selfModificationDeniedError())
+  if (error?.message === 'human_approval_required') {
+    return mcpError(validationError({ is_active: 'Ask a human admin to activate this key via the dashboard.' }))
   }
+  if (error?.message === 'key_quota_reached') {
+    return mcpError(validationError({ name: 'Agent key quota reached. Ask a workspace admin to remove unused keys.' }))
+  }
+  if (error?.code === '22023' || error?.code === '22P02' || error?.code === '22007') {
+    return mcpError(validationError({ _: 'Check key UUID, cursor, and key fields.' }))
+  }
+  if (error || !data || typeof data !== 'object') return mcpError(internalError('Could not manage the agent key.'))
+  if (!minted) return { content: [{ type: 'text' as const, text: JSON.stringify(data) }] }
+  if (!('key_id' in data) || typeof data.key_id !== 'string') return mcpError(internalError('Could not issue the agent key.'))
 
   return {
-    content: [{ type: 'text' as const, text: JSON.stringify(result) }],
-  }
-}
-
-async function createKey(
-  params: ManageAgentKeysParams,
-  ctx: AgentContext,
-  supabase: SupabaseClient
-) {
-  if (!params.name) {
-    return mcpError(validationError({ name: 'Name is required when creating a key.' }))
-  }
-
-  const role = params.role ?? 'worker'
-
-  if (role === 'manager') {
-    return mcpError({
-      code: 'validation_error',
-      message: 'Managers can only create worker keys.',
-      recovery: 'Set role to "worker" or omit it.',
-    })
-  }
-
-  // Check settings: approval requirement and max keys limit
-  const { data: settings } = await supabase
-    .from('app_settings')
-    .select('require_human_approval_for_agent_keys, max_agent_keys_per_manager')
-    .eq('workspace_id', ctx.workspaceId)
-    .abortSignal(AbortSignal.timeout(10_000))
-    .single()
-  const requireApproval: boolean = settings?.require_human_approval_for_agent_keys ?? false
-  const maxKeys: number | null = settings?.max_agent_keys_per_manager ?? 20
-
-  // Enforce max agent keys per manager
-  if (maxKeys !== null) {
-    const { count, error: countError } = await supabase
-      .from('agent_keys')
-      .select('id', { count: 'exact', head: true })
-      .eq('created_by', ctx.keyId)
-      .eq('workspace_id', ctx.workspaceId)
-      .abortSignal(AbortSignal.timeout(10_000))
-
-    if (countError) {
-      return mcpError({ code: 'internal_error', message: countError.message })
-    }
-
-    if ((count ?? 0) >= maxKeys) {
-      return mcpError({
-        code: 'validation_error',
-        message: `Maximum of ${maxKeys} agent keys per manager reached.`,
-        recovery: 'Deactivate or remove unused keys before creating new ones.',
-      })
-    }
-  }
-
-  const keyData = await generateAgentKey()
-
-  const isActive = requireApproval ? false : true
-
-  const { error: insertError } = await supabase
-    .from('agent_keys')
-    .insert({
-      id: keyData.keyId,
-      name: params.name.trim(),
-      role,
-      key_hash: keyData.keyHash,
-      key_prefix: keyData.keyPrefix,
-      is_active: isActive,
-      special_prompt: params.special_prompt ?? null,
-      created_by: ctx.keyId,
-      workspace_id: ctx.workspaceId,
-      project_id: params.project_id ?? null,
-      department_id: params.department_id ?? null,
-    })
-    .abortSignal(AbortSignal.timeout(10_000))
-
-  if (insertError) {
-    return mcpError({ code: 'internal_error', message: insertError.message })
-  }
-
-  await logEvent(supabase, {
-    eventCategory: 'admin',
-    targetType: 'agent_key',
-    targetId: keyData.keyId,
-    eventType: requireApproval ? 'agent_key.pending_approval' : 'agent_key_created',
-    actorType: 'agent',
-    actorId: ctx.keyId,
-    actorLabel: ctx.name,
-    source: 'mcp',
-    workspaceId: ctx.workspaceId,
-  })
-
-  return {
-    content: [{
-      type: 'text' as const,
-      text: JSON.stringify({
-        key_id: keyData.keyId,
-        full_key: keyData.fullKey,
-        name: params.name.trim(),
-        role,
-        is_active: isActive,
-        pending_approval: requireApproval,
-        warning: 'Store this key securely. It will NOT be shown again.',
-        ...(requireApproval && {
-          guidance: 'This key requires human approval before it can be used. An admin must activate it via the dashboard.',
-        }),
+    content: [{ type: 'text' as const, text: JSON.stringify({
+      ...data,
+      full_key: `wb_${data.key_id}_${minted.secret}`,
+      warning: 'Store this key securely. It will NOT be shown again.',
+      ...('pending_approval' in data && data.pending_approval === true && {
+        guidance: 'This key requires human approval before it can be used. An admin must activate it via the dashboard.',
       }),
-    }],
-  }
-}
-
-async function updateKey(
-  params: ManageAgentKeysParams,
-  ctx: AgentContext,
-  supabase: SupabaseClient
-) {
-  if (!params.key_id) {
-    return mcpError(validationError({ key_id: 'key_id is required for update.' }))
-  }
-
-  if (params.key_id === ctx.keyId) {
-    return mcpError(selfModificationDeniedError())
-  }
-
-  const updates: Record<string, unknown> = {}
-  if (params.name !== undefined) updates.name = params.name.trim()
-  if (params.special_prompt !== undefined) updates.special_prompt = params.special_prompt
-  if (params.is_active !== undefined) updates.is_active = params.is_active
-  if (params.project_id !== undefined) {
-    updates.project_id = params.project_id || null
-    // Clearing project must also clear department (DB CHECK constraint)
-    if (!params.project_id) updates.department_id = null
-  }
-  if (params.department_id !== undefined) updates.department_id = params.department_id || null
-
-  if (Object.keys(updates).length === 0) {
-    return mcpError(validationError({ _: 'No fields to update. Provide name, special_prompt, is_active, project_id, or department_id.' }))
-  }
-
-  const { data, error } = await supabase
-    .from('agent_keys')
-    .update(updates)
-    .eq('id', params.key_id)
-    .eq('workspace_id', ctx.workspaceId)
-    .select('id, name, role, key_prefix, is_active, special_prompt, created_at, last_used_at, project_id, department_id')
-    .abortSignal(AbortSignal.timeout(10_000))
-    .single()
-
-  if (error) {
-    return mcpError({ code: 'internal_error', message: error.message })
-  }
-
-  await logEvent(supabase, {
-    eventCategory: 'admin',
-    targetType: 'agent_key',
-    targetId: params.key_id,
-    eventType: 'agent_key_updated',
-    newValue: updates,
-    actorType: 'agent',
-    actorId: ctx.keyId,
-    actorLabel: ctx.name,
-    source: 'mcp',
-    workspaceId: ctx.workspaceId,
-  })
-
-  return {
-    content: [{ type: 'text' as const, text: JSON.stringify(data) }],
-  }
-}
-
-async function deactivateKey(
-  params: ManageAgentKeysParams,
-  ctx: AgentContext,
-  supabase: SupabaseClient
-) {
-  if (!params.key_id) {
-    return mcpError(validationError({ key_id: 'key_id is required for deactivate.' }))
-  }
-
-  if (params.key_id === ctx.keyId) {
-    return mcpError(selfModificationDeniedError())
-  }
-
-  const { data, error } = await supabase
-    .from('agent_keys')
-    .update({ is_active: false })
-    .eq('id', params.key_id)
-    .eq('workspace_id', ctx.workspaceId)
-    .select('id, name, role, is_active')
-    .abortSignal(AbortSignal.timeout(10_000))
-    .single()
-
-  if (error) {
-    return mcpError({ code: 'internal_error', message: error.message })
-  }
-
-  await logEvent(supabase, {
-    eventCategory: 'admin',
-    targetType: 'agent_key',
-    targetId: params.key_id,
-    eventType: 'agent_key_deactivated',
-    actorType: 'agent',
-    actorId: ctx.keyId,
-    actorLabel: ctx.name,
-    source: 'mcp',
-    workspaceId: ctx.workspaceId,
-  })
-
-  return {
-    content: [{ type: 'text' as const, text: JSON.stringify(data) }],
-  }
-}
-
-async function rotateKey(
-  params: ManageAgentKeysParams,
-  ctx: AgentContext,
-  supabase: SupabaseClient
-) {
-  if (!params.key_id) {
-    return mcpError(validationError({ key_id: 'key_id is required for rotate.' }))
-  }
-
-  if (params.key_id === ctx.keyId) {
-    return mcpError(selfModificationDeniedError())
-  }
-
-  const keyData = await generateAgentKey()
-
-  // Update the existing key record with the new hash and prefix, keep the same id
-  const { error } = await supabase
-    .from('agent_keys')
-    .update({
-      key_hash: keyData.keyHash,
-      key_prefix: keyData.keyPrefix,
-    })
-    .eq('id', params.key_id)
-    .eq('workspace_id', ctx.workspaceId)
-    .abortSignal(AbortSignal.timeout(10_000))
-
-  if (error) {
-    return mcpError({ code: 'internal_error', message: error.message })
-  }
-
-  await logEvent(supabase, {
-    eventCategory: 'admin',
-    targetType: 'agent_key',
-    targetId: params.key_id,
-    eventType: 'agent_key_rotated',
-    actorType: 'agent',
-    actorId: ctx.keyId,
-    actorLabel: ctx.name,
-    source: 'mcp',
-    workspaceId: ctx.workspaceId,
-  })
-
-  // Build the full key using the existing key_id but the new secret
-  const fullKey = `wb_${params.key_id}_${keyData.secret}`
-
-  return {
-    content: [{
-      type: 'text' as const,
-      text: JSON.stringify({
-        key_id: params.key_id,
-        full_key: fullKey,
-        warning: 'Store this key securely. It will NOT be shown again.',
-      }),
-    }],
+    }) }],
   }
 }

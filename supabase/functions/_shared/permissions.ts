@@ -3,7 +3,7 @@ import type { AgentPermission } from './types.ts'
 /**
  * A permission grant row — the subset of fields needed for dominance checks.
  */
-export interface PermissionGrant {
+export type PermissionGrant = {
   project_id?: string
   department_id?: string
   can_read?: boolean
@@ -12,32 +12,6 @@ export interface PermissionGrant {
   can_assign?: boolean
   can_comment?: boolean
   can_archive?: boolean
-}
-
-/**
- * Check if a single manager permission row dominates a granted row.
- * Combining across rows is NOT allowed — one row must fully cover the grant.
- *
- * Dominance rules:
- * - Must be same project
- * - Manager dept must be NULL (whole project) or same as granted dept
- * - Manager actions must be a superset of granted actions
- */
-export function checkDominance(managerPerms: AgentPermission[], grantedRow: PermissionGrant): boolean {
-  return managerPerms.some((mp) => {
-    // Must be same project
-    if (mp.projectId !== grantedRow.project_id) return false
-    // Manager dept must be NULL (whole project) or same as granted dept
-    if (mp.departmentId !== null && mp.departmentId !== (grantedRow.department_id ?? null)) return false
-    // Manager actions must be superset
-    if (grantedRow.can_read && !mp.canRead) return false
-    if (grantedRow.can_create && !mp.canCreate) return false
-    if (grantedRow.can_update && !mp.canUpdate) return false
-    if (grantedRow.can_assign && !mp.canAssign) return false
-    if (grantedRow.can_comment && !mp.canComment) return false
-    if (grantedRow.can_archive && !mp.canArchive) return false
-    return true
-  })
 }
 
 /**

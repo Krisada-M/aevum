@@ -71,33 +71,3 @@ export function validateTaskInput(input: Record<string, unknown>): Record<string
 
   return Object.keys(errors).length > 0 ? errors : null
 }
-
-/**
- * Validate project creation/update input.
- */
-export function validateProjectInput(input: Record<string, unknown>): Record<string, string> | null {
-  const errors: Record<string, string> = {}
-
-  if ('name' in input) {
-    if (typeof input.name !== 'string' || input.name.trim().length < 1) {
-      errors.name = 'Project name is required.'
-    }
-  }
-
-  return Object.keys(errors).length > 0 ? errors : null
-}
-
-/**
- * Validate department creation/update input.
- */
-export function validateDepartmentInput(input: Record<string, unknown>): Record<string, string> | null {
-  const errors: Record<string, string> = {}
-
-  if ('name' in input) {
-    if (typeof input.name !== 'string' || input.name.trim().length < 1) {
-      errors.name = 'Department name is required.'
-    }
-  }
-
-  return Object.keys(errors).length > 0 ? errors : null
-}

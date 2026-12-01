@@ -34,20 +34,5 @@ export interface AgentContext {
   workspaceId: string
   projectId: string | null
   departmentId: string | null
-}
-
-export interface AgentKeyRecord {
-  id: string
-  name: string
-  role: AgentRole
-  key_hash: string
-  key_prefix: string
-  is_active: boolean
-  special_prompt: string | null
-  created_at: string
-  last_used_at: string | null
-  created_by: string
-  workspace_id: string
-  project_id: string | null
-  department_id: string | null
+  departmentRequired: boolean
 }

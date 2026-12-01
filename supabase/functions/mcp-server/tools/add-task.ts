@@ -1,4 +1,4 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
+import type { LookupDepartment, WriteTask } from '../task-rpc.ts'
 import type { AgentContext } from '../../_shared/types.ts'
 import {
   mcpError,
@@ -31,7 +31,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export async function handleAddTask(
   params: AddTaskParams,
   ctx: AgentContext,
-  supabase: SupabaseClient
+  lookupDepartment: LookupDepartment,
+  writeTask: WriteTask
 ) {
   // 1. Resolve project (slug or UUID) from ctx.permissions
   const isUuid = UUID_RE.test(params.project)
@@ -74,21 +75,14 @@ export async function handleAddTask(
   // 4. Resolve department if provided
   let departmentId: string | null = null
   if (params.department) {
-    const result = await resolveDepartment(params.department, projectPerms, supabase, 'create', params.project, ctx.workspaceId)
+    const result = await resolveDepartment(params.department, projectPerms, lookupDepartment, 'create', params.project)
     if ('error' in result) {
       return mcpError(result.error)
     }
     departmentId = result.departmentId
   } else {
     // 5. If department not provided, check if department_required
-    const { data: settings } = await supabase
-      .from('app_settings')
-      .select('department_required')
-      .eq('workspace_id', ctx.workspaceId)
-      .abortSignal(AbortSignal.timeout(10_000))
-      .single()
-
-    if (settings?.department_required) {
+    if (ctx.departmentRequired) {
       return mcpError(validationError({ department: 'Department is required by system settings.' }))
     }
   }
@@ -105,30 +99,22 @@ export async function handleAddTask(
   }
 
   // 7. Create task atomically via RPC (task + event_log in one transaction)
-  const { data: task, error: rpcError } = await supabase
-    .rpc('create_task_with_event', {
-      p_payload: {
-        workspace_id: ctx.workspaceId,
-        project_id: projectId,
-        department_id: departmentId,
-        priority: params.priority ?? 'medium',
-        description: params.description.trim(),
-        notes: params.notes ?? null,
-        due_date: params.due_date ?? null,
-        status: params.status ?? 'todo',
-        created_by_type: 'agent',
-        created_by_id: ctx.keyId,
-        actor_type: 'agent',
-        actor_id: ctx.keyId,
-        actor_label: ctx.name,
-        source: 'mcp',
-        session_id: params.session_id ?? null,
-        blocked_by: params.blocked_by ?? [],
-      },
-    })
-    .single()
+  const { data: task, error: rpcError } = await writeTask('create', {
+    project_id: projectId,
+    department_id: departmentId,
+    priority: params.priority ?? 'medium',
+    description: params.description.trim(),
+    notes: params.notes ?? null,
+    due_date: params.due_date ?? null,
+    status: params.status ?? 'todo',
+    session_id: params.session_id ?? null,
+    blocked_by: params.blocked_by ?? [],
+  })
 
   if (rpcError) {
+    if (rpcError.code === '42501') {
+      return mcpError(scopeNotAllowedError(params.project, 'create'))
+    }
     const code = parseRpcErrorCode(rpcError.message)
     switch (code) {
       case 'project_not_found':
@@ -143,11 +129,9 @@ export async function handleAddTask(
       case 'department_archived':
         return mcpError(invalidDepartmentError(params.department ?? 'unknown'))
       case 'dependency_not_found':
-        return mcpError(dependencyNotFoundError(rpcError.message.split(':')[1]?.trim() ?? 'unknown'))
+        return mcpError(dependencyNotFoundError())
       case 'dependency_cycle':
         return mcpError(dependencyCycleError())
-      case 'dependency_cross_workspace':
-        return mcpError(dependencyNotFoundError('cross-workspace'))
       default:
         return mcpError(internalError(rpcError.message))
     }

@@ -1,4 +1,5 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
+// Modified by AEVUM to validate the task update result.
+import type { AgentTaskRpc } from '../task-rpc.ts'
 import type { AgentContext } from '../../_shared/types.ts'
 import {
   mcpError,
@@ -32,18 +33,15 @@ interface UpdateTaskParams {
 export async function handleUpdateTask(
   params: UpdateTaskParams,
   ctx: AgentContext,
-  supabase: SupabaseClient
+  taskRpc: Pick<AgentTaskRpc, 'lookup' | 'write' | 'lookupDepartment'>
 ) {
-  // 1. Fetch task by ID
-  const { data: existingTask, error: fetchError } = await supabase
-    .from('tasks')
-    .select('*')
-    .eq('id', params.task_id)
-    .eq('workspace_id', ctx.workspaceId)
-    .abortSignal(AbortSignal.timeout(10_000))
-    .single()
-
-  if (fetchError || !existingTask) {
+  let existingTask: Awaited<ReturnType<AgentTaskRpc['lookup']>>
+  try {
+    existingTask = await taskRpc.lookup(params.task_id)
+  } catch {
+    return mcpError(internalError('Task database request failed.'))
+  }
+  if (!existingTask) {
     return mcpError(taskNotFoundError(params.task_id))
   }
 
@@ -87,6 +85,9 @@ export async function handleUpdateTask(
   if (!effectiveCanUpdate && effectiveCanComment) {
     const restrictedFields = ['priority', 'description', 'department', 'due_date', 'is_archived'] as const
     const attempted = restrictedFields.filter((f) => params[f] !== undefined)
+    if (params.add_blocked_by?.length || params.remove_blocked_by?.length) {
+      return mcpError(scopeNotAllowedError(projectPerms[0].projectSlug, 'update'))
+    }
     if (attempted.length > 0) {
       return mcpError({
         code: 'scope_not_allowed',
@@ -119,7 +120,7 @@ export async function handleUpdateTask(
   let newDepartmentId: string | null | undefined = undefined
   if (params.department !== undefined) {
     const projectSlug = projectPerms[0].projectSlug
-    const result = await resolveDepartment(params.department, projectPerms, supabase, 'update', projectSlug, ctx.workspaceId)
+    const result = await resolveDepartment(params.department, projectPerms, taskRpc.lookupDepartment, 'update', projectSlug)
     if ('error' in result) {
       return mcpError(result.error)
     }
@@ -149,7 +150,7 @@ export async function handleUpdateTask(
   }
 
   // 6. Build fields payload for the RPC (only provided fields)
-  const fields: Record<string, unknown> = {}
+  const fields: Record<string, string | boolean | null> = {}
   if (params.priority !== undefined) fields.priority = params.priority
   if (params.description !== undefined) fields.description = params.description.trim()
   if (params.notes !== undefined) fields.notes = params.notes
@@ -159,26 +160,27 @@ export async function handleUpdateTask(
   if (params.is_archived !== undefined) fields.is_archived = params.is_archived
   if (params.session_id !== undefined) fields.session_id = params.session_id
 
-  // 7. Atomic update via RPC (task + field-level event_log in one transaction)
-  const { data: updated, error: rpcError } = await supabase
-    .rpc('update_task_with_events', {
-      p_payload: {
-        task_id: params.task_id,
-        version: params.version,
-        fields,
-        actor_type: 'agent',
-        actor_id: ctx.keyId,
-        actor_label: ctx.name,
-        source: 'mcp',
-      },
-    })
-    .single()
+  // Commit fields, blockers and their audit events together.
+  const { data: updated, error: rpcError } = await taskRpc.write('update', {
+    task_id: params.task_id,
+    version: params.version,
+    fields,
+    add_blocked_by: params.add_blocked_by ?? [],
+    remove_blocked_by: params.remove_blocked_by ?? [],
+  })
 
   if (rpcError) {
+    if (rpcError.code === '42501') {
+      return mcpError(scopeNotAllowedError(projectPerms[0].projectSlug, 'update'))
+    }
     const code = parseRpcErrorCode(rpcError.message)
     switch (code) {
       case 'task_not_found':
         return mcpError(taskNotFoundError(params.task_id))
+      case 'dependency_not_found':
+        return mcpError(dependencyNotFoundError())
+      case 'dependency_cycle':
+        return mcpError(dependencyCycleError())
       case 'version_conflict': {
         const currentVersion = parseVersionFromError(rpcError.message) ?? existingTask.version
         return mcpError(versionConflictError(currentVersion))
@@ -188,53 +190,10 @@ export async function handleUpdateTask(
     }
   }
 
-  // 8. Handle dependency changes if requested
-  if (params.add_blocked_by?.length || params.remove_blocked_by?.length) {
-    const { data: _depResult, error: depError } = await supabase
-      .rpc('set_task_dependencies', {
-        p_payload: {
-          task_id: params.task_id,
-          version: updated.version,
-          add_blocked_by: params.add_blocked_by ?? [],
-          remove_blocked_by: params.remove_blocked_by ?? [],
-          actor_type: 'agent',
-          actor_id: ctx.keyId,
-          actor_label: ctx.name,
-          source: 'mcp',
-        },
-      })
-      .single()
-
-    if (depError) {
-      const depCode = parseRpcErrorCode(depError.message)
-      switch (depCode) {
-        case 'dependency_not_found':
-          return mcpError(dependencyNotFoundError(depError.message.split(':')[1]?.trim() ?? 'unknown'))
-        case 'dependency_cycle':
-          return mcpError(dependencyCycleError())
-        case 'version_conflict': {
-          const cv = parseVersionFromError(depError.message) ?? updated.version
-          return mcpError(versionConflictError(cv))
-        }
-        default:
-          return mcpError(internalError(depError.message))
-      }
-    }
-
-    // Return the updated task with the new version from dependency changes
-    const { data: refreshed } = await supabase
-      .from('tasks')
-      .select('*')
-      .eq('id', params.task_id)
-      .eq('workspace_id', ctx.workspaceId)
-      .single()
-
-    return {
-      content: [{ type: 'text' as const, text: JSON.stringify(refreshed ?? updated) }],
-    }
+  if (!updated || typeof updated !== 'object' || !('version' in updated) || typeof updated.version !== 'number') {
+    return mcpError(internalError('Task update returned no versioned task.'))
   }
 
-  // 9. Return updated task
   return {
     content: [{ type: 'text' as const, text: JSON.stringify(updated) }],
   }

@@ -1,4 +1,3 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AgentContext } from '../../_shared/types.ts'
 import {
   mcpError,
@@ -7,6 +6,8 @@ import {
   validationError,
   internalError,
 } from '../../_shared/errors.ts'
+import type { WritBaseError } from '../../_shared/errors.ts'
+import type { ManageWebhooks } from '../task-rpc.ts'
 
 interface SubscribeParams {
   action: 'create' | 'list' | 'delete'
@@ -24,143 +25,77 @@ const VALID_EVENT_TYPES = [
   'task.failed',
 ]
 
-export function handleSubscribe(
-  params: SubscribeParams,
-  ctx: AgentContext,
-  supabase: SupabaseClient
-) {
+export async function handleSubscribe(params: SubscribeParams, ctx: AgentContext, manageWebhooks: ManageWebhooks) {
   if (ctx.role !== 'manager') {
     return mcpError(insufficientManagerScopeError())
   }
 
-  switch (params.action) {
-    case 'create':
-      return handleCreate(params, ctx, supabase)
-    case 'list':
-      return handleList(ctx, supabase)
-    case 'delete':
-      return handleDelete(params, ctx, supabase)
-  }
-}
-
-async function handleCreate(
-  params: SubscribeParams,
-  ctx: AgentContext,
-  supabase: SupabaseClient
-) {
-  if (!params.project) {
-    return mcpError(validationError({ project: 'Project is required for creating a subscription.' }))
-  }
-  if (!params.url) {
-    return mcpError(validationError({ url: 'Webhook URL is required.' }))
-  }
-
-  // Validate URL is HTTPS
-  try {
-    const parsed = new URL(params.url)
-    if (parsed.protocol !== 'https:') {
-      return mcpError(validationError({ url: 'Webhook URL must use HTTPS.' }))
+  let targetId: string | null = null
+  let fields: Parameters<ManageWebhooks>[2] = {}
+  if (params.action === 'create') {
+    const invalid = createFields(params, ctx)
+    if ('error' in invalid) return mcpError(invalid.error)
+    fields = invalid.fields
+  } else if (params.action === 'delete') {
+    if (!params.subscription_id) {
+      return mcpError(validationError({ subscription_id: 'Subscription ID is required for delete.' }))
     }
-  } catch {
-    return mcpError(validationError({ url: 'Invalid URL format.' }))
+    targetId = params.subscription_id
   }
 
-  // Validate event types
-  const eventTypes = params.event_types ?? ['task.completed']
-  for (const et of eventTypes) {
-    if (!VALID_EVENT_TYPES.includes(et)) {
-      return mcpError(validationError({
-        event_types: `Invalid event type "${et}". Valid types: ${VALID_EVENT_TYPES.join(', ')}`,
-      }))
-    }
+  const { data, error } = await manageWebhooks(params.action, targetId, fields)
+  if (error?.code === '42501') return mcpError(insufficientManagerScopeError())
+  if (error?.code === '22023' || error?.code === '22P02') {
+    return mcpError(validationError({ _: 'Check the project, URL, event types, and subscription ID.' }))
   }
+  if (error || !data || typeof data !== 'object') return mcpError(internalError('Could not manage the subscription.'))
 
-  // Resolve project
-  const isUuid = UUID_RE.test(params.project)
-  const projectPerm = ctx.permissions.find((p) =>
-    isUuid ? p.projectId === params.project : p.projectSlug === params.project
-  )
-
-  if (!projectPerm) {
-    return mcpError(invalidProjectError(params.project))
-  }
-
-  // Generate webhook secret for HMAC verification
-  const secretBytes = new Uint8Array(32)
-  crypto.getRandomValues(secretBytes)
-  const secret = Array.from(secretBytes)
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('')
-
-  const { data, error } = await supabase
-    .from('webhook_subscriptions')
-    .insert({
-      agent_key_id: ctx.keyId,
-      project_id: projectPerm.projectId,
-      event_types: eventTypes,
-      url: params.url,
-      secret,
-      is_active: true,
-      workspace_id: ctx.workspaceId,
-    })
-    .select('id, project_id, event_types, url, is_active, created_at')
-    .single()
-
-  if (error) {
-    return mcpError(internalError(error.message))
-  }
-
+  if (params.action !== 'create') return { content: [{ type: 'text' as const, text: JSON.stringify(data) }] }
   return {
     content: [{
       type: 'text' as const,
       text: JSON.stringify({
         ...data,
-        secret,
+        secret: fields.secret,
         _note: 'Store this secret securely — it is used to verify webhook HMAC-SHA256 signatures and will not be shown again.',
       }),
     }],
   }
 }
 
-async function handleList(ctx: AgentContext, supabase: SupabaseClient) {
-  const { data, error } = await supabase
-    .from('webhook_subscriptions')
-    .select('id, project_id, event_types, url, is_active, created_at, updated_at')
-    .eq('agent_key_id', ctx.keyId)
-    .eq('workspace_id', ctx.workspaceId)
-    .order('created_at', { ascending: false })
-    .abortSignal(AbortSignal.timeout(10_000))
-
-  if (error) {
-    return mcpError(internalError(error.message))
+function createFields(params: SubscribeParams, ctx: AgentContext): { error: WritBaseError } | { fields: Parameters<ManageWebhooks>[2] } {
+  if (!params.project) {
+    return { error: validationError({ project: 'Project is required for creating a subscription.' }) }
+  }
+  if (!params.url) {
+    return { error: validationError({ url: 'Webhook URL is required.' }) }
   }
 
-  return {
-    content: [{ type: 'text' as const, text: JSON.stringify({ subscriptions: data ?? [] }) }],
-  }
-}
-
-async function handleDelete(
-  params: SubscribeParams,
-  ctx: AgentContext,
-  supabase: SupabaseClient
-) {
-  if (!params.subscription_id) {
-    return mcpError(validationError({ subscription_id: 'Subscription ID is required for delete.' }))
+  try {
+    if (new URL(params.url).protocol !== 'https:') {
+      return { error: validationError({ url: 'Webhook URL must use HTTPS.' }) }
+    }
+  } catch {
+    return { error: validationError({ url: 'Invalid URL format.' }) }
   }
 
-  const { error } = await supabase
-    .from('webhook_subscriptions')
-    .delete()
-    .eq('id', params.subscription_id)
-    .eq('agent_key_id', ctx.keyId)
-    .eq('workspace_id', ctx.workspaceId)
-
-  if (error) {
-    return mcpError(internalError(error.message))
+  const eventTypes = params.event_types ?? ['task.completed']
+  for (const et of eventTypes) {
+    if (!VALID_EVENT_TYPES.includes(et)) {
+      return {
+        error: validationError({ event_types: `Invalid event type "${et}". Valid types: ${VALID_EVENT_TYPES.join(', ')}` }),
+      }
+    }
   }
 
-  return {
-    content: [{ type: 'text' as const, text: JSON.stringify({ deleted: params.subscription_id }) }],
-  }
+  const isUuid = UUID_RE.test(params.project)
+  const projectPerm = ctx.permissions.find((p) => isUuid ? p.projectId === params.project : p.projectSlug === params.project)
+  if (!projectPerm) return { error: invalidProjectError(params.project) }
+
+  // Generate webhook secret for HMAC verification
+  const secretBytes = new Uint8Array(32)
+  crypto.getRandomValues(secretBytes)
+  const secret = Array.from(secretBytes).map((b) => b.toString(16).padStart(2, '0')).join('')
+
+  return { fields: { project_id: projectPerm.projectId, url: params.url, event_types: eventTypes, secret } }
 }

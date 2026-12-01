@@ -1,13 +1,14 @@
 {
   "imports": {
-    "hono": "jsr:@hono/hono@^4.12",
-    "hono/cors": "jsr:@hono/hono@^4.12/cors",
-    "@modelcontextprotocol/sdk": "npm:@modelcontextprotocol/sdk@^1.27",
-    "@supabase/supabase-js": "jsr:@supabase/supabase-js@2",
-    "@std/crypto/timing-safe-equal": "jsr:@std/crypto@1/timing-safe-equal",
-    "zod": "npm:zod@^4.3",
-    "@std/assert": "jsr:@std/assert@1",
-    "@sentry/deno": "https://deno.land/x/sentry/index.mjs"
+    "hono": "jsr:@hono/hono@4.13.23",
+    "hono/body-limit": "jsr:@hono/hono@4.13.23/body-limit",
+    "hono/cors": "jsr:@hono/hono@4.13.23/cors",
+    "@modelcontextprotocol/sdk": "npm:@modelcontextprotocol/sdk@1.32.2",
+    "@supabase/supabase-js": "jsr:@supabase/supabase-js@2.120.0",
+    "postgres": "npm:postgres@3.4.9",
+    "zod": "npm:zod@4.6.7",
+    "@std/assert": "jsr:@std/assert@1.0.19",
+    "@sentry/deno": "https://deno.land/x/sentry@8.55.0/index.mjs"
   },
   "lint": {
     "rules": {

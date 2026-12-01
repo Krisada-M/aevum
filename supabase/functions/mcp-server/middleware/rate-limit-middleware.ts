@@ -1,7 +1,9 @@
 import type { Context, Next } from 'hono'
-import { checkRateLimit } from '../../_shared/rate-limit.ts'
-import { createServiceClient } from '../../_shared/supabase-client.ts'
+import { countAgentRequest } from '../task-rpc.ts'
+import { logger } from '../../_shared/logger.ts'
 import type { AgentContext } from '../../_shared/types.ts'
+
+const REQUESTS_PER_MINUTE = 30
 
 type AppEnv = {
   Variables: {
@@ -14,8 +16,7 @@ type AppEnv = {
  * Hono middleware that enforces per-agent rate limits.
  *
  * Must run after auth middleware so that `agentContext` is available.
- * Calls `checkRateLimit` and returns a 429 response with `retry_after`
- * if the limit is exceeded.
+ * Count each authenticated HTTP request against its agent key.
  */
 export async function rateLimitMiddleware(c: Context<AppEnv>, next: Next) {
   const agentContext = c.get('agentContext')
@@ -28,10 +29,15 @@ export async function rateLimitMiddleware(c: Context<AppEnv>, next: Next) {
     )
   }
 
-  const supabase = createServiceClient()
-  const { allowed, retryAfter } = await checkRateLimit(supabase, agentContext.keyId)
+  let count = 0
+  try {
+    count = await countAgentRequest(c.req.header('Authorization') ?? '')
+  } catch {
+    logger.warn('Rate limit check failed, allowing request', { agent_key_id: agentContext.keyId })
+  }
 
-  if (!allowed) {
+  if (count > REQUESTS_PER_MINUTE) {
+    const retryAfter = 60 - (Math.floor(Date.now() / 1000) % 60) + Math.floor(Math.random() * 5)
     return c.json(
       {
         error: {

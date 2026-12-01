@@ -1,14 +1,15 @@
 import { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
 import { cors } from 'hono/cors'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { authMiddleware } from './middleware/auth-middleware.ts'
 import { preAuthRateLimitMiddleware } from './middleware/pre-auth-rate-limit-middleware.ts'
 import { rateLimitMiddleware } from './middleware/rate-limit-middleware.ts'
 import { createMcpServerForAgent } from './schema/dynamic-schema.ts'
-import { createServiceClient } from '../_shared/supabase-client.ts'
 import { logger } from '../_shared/logger.ts'
 import { initSentry, captureException } from '../_shared/sentry.ts'
 import type { AgentContext } from '../_shared/types.ts'
+import { createAgentTaskRpc } from './task-rpc.ts'
 
 initSentry()
 
@@ -30,25 +31,35 @@ app.use('*', async (c, next) => {
 })
 
 // ── CORS policy ──────────────────────────────────────────────────────
-// Requests without Origin (CLI agents, MCP clients) pass through — agent
-// key auth is the security layer for those. Browser requests are validated
-// against ALLOWED_ORIGINS; denied origins receive no Access-Control-Allow-Origin
-// header which causes standard browser CORS enforcement.
-const ALLOWED_ORIGINS = (Deno.env.get('ALLOWED_ORIGINS') ?? '').split(',').filter(Boolean)
+// CLI clients without Origin still authenticate with their agent key.
+const configuredOrigins = (Deno.env.get('ALLOWED_ORIGINS') ?? '').split(',').map((origin) => origin.trim())
+const allowedOrigins = new Set(configuredOrigins.filter((origin) => /^https?:\/\//.test(origin)))
 const isDev = Deno.env.get('ENVIRONMENT') === 'development'
 
-if (ALLOWED_ORIGINS.length === 0 && !isDev) {
+if (isDev && allowedOrigins.size === 0) {
+  allowedOrigins.add('http://127.0.0.1:3000')
+  allowedOrigins.add('http://localhost:3000')
+}
+
+app.use('/mcp/*', async (c, next) => {
+  const origin = c.req.header('Origin')
+  if (origin !== undefined && !allowedOrigins.has(origin)) return c.json({ error: 'origin_not_allowed' }, 403)
+  await next()
+})
+if (allowedOrigins.size === 0) {
   logger.warn('ALLOWED_ORIGINS is empty in production — all browser origins will be denied')
 }
 
 app.use('*', cors({
-  origin: (origin) => {
-    if (ALLOWED_ORIGINS.length === 0 && isDev) return origin   // dev: allow all
-    if (ALLOWED_ORIGINS.length === 0) return null               // prod: deny all browser origins
-    return ALLOWED_ORIGINS.includes(origin) ? origin : null
-  },
+  origin: (origin) => allowedOrigins.has(origin) ? origin : null,
   allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
-  allowHeaders: ['Authorization', 'Content-Type'],
+  allowHeaders: ['Authorization', 'Content-Type', 'MCP-Protocol-Version', 'Mcp-Session-Id'],
+  exposeHeaders: ['Mcp-Session-Id', 'MCP-Protocol-Version'],
+}))
+
+app.post('/mcp', bodyLimit({
+  maxSize: 128 * 1024,
+  onError: (c) => c.json({ error: 'request_too_large' }, 413),
 }))
 
 // ── Health check (no auth required) ───────────────────────────────────
@@ -57,9 +68,6 @@ app.get('/health', (c) => {
 })
 
 // ── Pre-auth rate limit + Auth + post-auth rate limit on all /mcp routes
-app.use('/mcp', preAuthRateLimitMiddleware)
-app.use('/mcp', authMiddleware)
-app.use('/mcp', rateLimitMiddleware)
 app.use('/mcp/*', preAuthRateLimitMiddleware)
 app.use('/mcp/*', authMiddleware)
 app.use('/mcp/*', rateLimitMiddleware)
@@ -68,7 +76,6 @@ app.use('/mcp/*', rateLimitMiddleware)
 app.post('/mcp', async (c) => {
   const requestId = c.get('requestId')
   const agentContext = c.get('agentContext')
-  const supabase = createServiceClient()
 
   let toolName = 'unknown'
   try {
@@ -82,7 +89,8 @@ app.post('/mcp', async (c) => {
   logger.info('POST /mcp', { request_id: requestId, agent_key_id: agentContext.keyId, role: agentContext.role, tool: toolName })
 
   // Create a per-request MCP server scoped to this agent
-  const mcpServer = await createMcpServerForAgent(agentContext, supabase)
+  const taskRpc = createAgentTaskRpc(c.req.header('Authorization'))
+  const mcpServer = createMcpServerForAgent(agentContext, taskRpc)
 
   // Create a web-standard Streamable HTTP transport for this request.
   // - enableJsonResponse: returns a complete JSON response instead of an SSE
@@ -120,20 +128,14 @@ app.post('/mcp', async (c) => {
   // Fire-and-forget request log write
   // Note: waitUntil background tasks don't complete in local dev with `supabase functions serve`
   try {
-    const logPromise = (async () => {
-      try {
-        await supabase.from('request_log').insert({
-          agent_key_id: agentContext.keyId,
-          tool_name: toolName,
-          latency_ms: elapsedMs,
-          status,
-          error_code: errorCode ?? null,
-          workspace_id: agentContext.workspaceId,
-        })
-      } catch (err) {
-        logger.error('Background request log write failed', { error: err instanceof Error ? err.message : String(err) })
-      }
-    })()
+    const logPromise = taskRpc.recordRequest({
+      tool: toolName.slice(0, 200),
+      latencyMs: elapsedMs,
+      status,
+      errorCode,
+    }).catch((err) => {
+      logger.error('Background request log write failed', { error: err instanceof Error ? err.message : String(err) })
+    })
     // @ts-ignore — EdgeRuntime.waitUntil exists in Supabase Edge runtime but not in type defs
     if (typeof EdgeRuntime !== 'undefined' && EdgeRuntime.waitUntil) {
       // @ts-ignore — EdgeRuntime.waitUntil is a Supabase Edge runtime API not in type defs
@@ -150,11 +152,10 @@ app.post('/mcp', async (c) => {
 app.get('/mcp', async (c) => {
   const requestId = c.get('requestId')
   const agentContext = c.get('agentContext')
-  const supabase = createServiceClient()
 
   logger.info('GET /mcp (SSE)', { request_id: requestId, agent_key_id: agentContext.keyId, role: agentContext.role })
 
-  const mcpServer = await createMcpServerForAgent(agentContext, supabase)
+  const mcpServer = createMcpServerForAgent(agentContext, createAgentTaskRpc(c.req.header('Authorization')))
 
   const transport = new WebStandardStreamableHTTPServerTransport({
     enableJsonResponse: true,

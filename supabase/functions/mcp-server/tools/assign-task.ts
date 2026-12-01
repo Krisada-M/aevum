@@ -1,4 +1,4 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
+import type { LookupDepartment, WriteTask } from '../task-rpc.ts'
 import type { AgentContext } from '../../_shared/types.ts'
 import {
   mcpError,
@@ -27,7 +27,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export async function handleAssignTask(
   params: AssignTaskParams,
   ctx: AgentContext,
-  supabase: SupabaseClient
+  lookupDepartment: LookupDepartment,
+  writeTask: WriteTask
 ) {
   // 1. Resolve project
   const isUuid = UUID_RE.test(params.project)
@@ -55,7 +56,7 @@ export async function handleAssignTask(
   }
 
   // 4. Resolve department (required for assign_task)
-  const result = await resolveDepartment(params.department, projectPerms, supabase, 'assign', params.project, ctx.workspaceId)
+  const result = await resolveDepartment(params.department, projectPerms, lookupDepartment, 'assign', params.project)
   if ('error' in result) {
     return mcpError(result.error)
   }
@@ -73,28 +74,18 @@ export async function handleAssignTask(
   }
 
   // 6. Create task via RPC
-  const { data: task, error: rpcError } = await supabase
-    .rpc('create_task_with_event', {
-      p_payload: {
-        workspace_id: ctx.workspaceId,
-        project_id: projectId,
-        department_id: departmentId,
-        priority: params.priority ?? 'medium',
-        description: params.description.trim(),
-        notes: params.notes ?? null,
-        due_date: params.due_date ?? null,
-        status: params.status ?? 'todo',
-        created_by_type: 'agent',
-        created_by_id: ctx.keyId,
-        actor_type: 'agent',
-        actor_id: ctx.keyId,
-        actor_label: ctx.name,
-        source: 'mcp',
-      },
-    })
-    .single()
+  const { data: task, error: rpcError } = await writeTask('assign', {
+    project_id: projectId,
+    department_id: departmentId,
+    priority: params.priority ?? 'medium',
+    description: params.description.trim(),
+    notes: params.notes ?? null,
+    due_date: params.due_date ?? null,
+    status: params.status ?? 'todo',
+  })
 
   if (rpcError) {
+    if (rpcError.code === '42501') return mcpError(assignNotAllowedError(params.project))
     const code = parseRpcErrorCode(rpcError.message)
     switch (code) {
       case 'project_not_found':

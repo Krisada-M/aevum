@@ -1,15 +1,7 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AgentContext } from '../../_shared/types.ts'
 
-export async function handleInfo(ctx: AgentContext, supabase: SupabaseClient) {
-  // Query app_settings for department_required
-  const { data: settings } = await supabase
-    .from('app_settings')
-    .select('department_required')
-    .eq('workspace_id', ctx.workspaceId)
-    .abortSignal(AbortSignal.timeout(10_000))
-    .single()
-  const departmentRequired: boolean = settings?.department_required ?? false
+export function handleInfo(ctx: AgentContext) {
+  const departmentRequired = ctx.departmentRequired
 
   // Build scopes from non-archived permissions
   const scopes = ctx.permissions

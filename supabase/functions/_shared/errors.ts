@@ -134,11 +134,11 @@ export function assignNotAllowedError(project: string): WritBaseError {
   }
 }
 
-export function dependencyNotFoundError(taskId: string): WritBaseError {
+export function dependencyNotFoundError(): WritBaseError {
   return {
     code: ErrorCodes.DEPENDENCY_NOT_FOUND,
-    message: `Blocking task "${taskId}" was not found.`,
-    recovery: 'Verify the blocking task UUID exists and is in the same workspace.',
+    message: 'A blocking task was not found or is outside your scope.',
+    recovery: 'Verify each blocking task is readable in the same project.',
   }
 }
 

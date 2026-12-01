@@ -1,7 +1,8 @@
 import type { Context, Next } from 'hono'
-import { checkAuthRateLimit } from '../../_shared/auth-rate-limit.ts'
-import { createServiceClient } from '../../_shared/supabase-client.ts'
+import { countAuthFailures } from '../task-rpc.ts'
 import { logger } from '../../_shared/logger.ts'
+
+const FAILED_AUTH_PER_MINUTE = 30
 
 type AppEnv = {
   Variables: {
@@ -27,15 +28,20 @@ function getClientIp(c: Context): string {
 /**
  * Pre-auth rate limiting middleware.
  * Runs BEFORE auth to block IPs with too many failed auth attempts.
- * Only failures are counted (via recordAuthFailure in auth-middleware).
+ * Only failed attempts are recorded by auth middleware.
  */
 export async function preAuthRateLimitMiddleware(c: Context<AppEnv>, next: Next) {
   const ip = getClientIp(c)
 
-  const supabase = createServiceClient()
-  const { allowed, retryAfter } = await checkAuthRateLimit(supabase, ip)
+  let count = 0
+  try {
+    count = await countAuthFailures(ip, false)
+  } catch {
+    logger.warn('Pre-auth rate limit check failed, allowing request', { request_id: c.get('requestId') })
+  }
 
-  if (!allowed) {
+  if (count >= FAILED_AUTH_PER_MINUTE) {
+    const retryAfter = 60 - (Math.floor(Date.now() / 1000) % 60) + Math.floor(Math.random() * 5)
     logger.warn('Pre-auth rate limit exceeded', { ip, request_id: c.get('requestId') })
     return c.json(
       {
