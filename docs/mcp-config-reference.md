@@ -151,5 +151,5 @@ The server supports standard MCP methods: `initialize`, `tools/list`, `tools/cal
 - Check that Edge Functions are deployed: `curl https://<project-ref>.supabase.co/functions/v1/mcp-server/health`
 
 ### "rate_limited" error
-- Agent keys have per-key rate limits
+- Each agent key allows 30 authenticated HTTP requests per minute. Each request counts once, including MCP initialization.
 - Wait for the `retry_after` period specified in the error response

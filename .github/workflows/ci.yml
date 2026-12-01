@@ -1,3 +1,4 @@
+# Modified by AEVUM to check the MCP tool suite and Edge entry point.
 name: CI
 on:
   push:
@@ -12,7 +13,7 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm audit --audit-level=high
       - run: npm run format:check
       - run: npm run lint
@@ -27,6 +28,26 @@ jobs:
       - uses: actions/checkout@v4
       - uses: denoland/setup-deno@v2
         with:
-          deno-version: v2.x
+          deno-version: v2.9.6
       - run: deno lint supabase/functions/
-      - run: deno test supabase/functions/_shared/ --allow-env --allow-read --config supabase/functions/mcp-server/deno.json
+      - run: deno test supabase/functions/_shared/ supabase/functions/mcp-server/ --allow-env --allow-read --config supabase/functions/mcp-server/deno.json
+      - run: deno check --config supabase/functions/mcp-server/deno.json supabase/functions/mcp-server/index.ts
+  database-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: '3.4.0'
+      - run: bash supabase/tests/run_database_checks.sh
+  cli-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: cli/package-lock.json
+      - working-directory: cli
+        run: npm audit --audit-level=high

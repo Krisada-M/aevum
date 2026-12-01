@@ -18,7 +18,7 @@ If the trigger fails (logged as a WARNING, does not block signup), the dashboard
 
 ## Data Isolation
 
-All data tables include a `workspace_id` column with NOT NULL constraint. RLS policies use `get_user_workspace_ids()` to scope all queries to the user's workspaces. MCP (Edge Functions) uses `service_role` which bypasses RLS, so every query explicitly filters by `ctx.workspaceId` from the authenticated agent key.
+All data tables include a `workspace_id` column with NOT NULL constraint. RLS policies use `get_user_workspace_ids()` to scope all queries to the user's workspaces. The MCP Edge Function connects as the restricted `aevum_task_reader` database role, which has no table grants. Every operation calls a database function that verifies the agent key and derives the workspace from it. The webhook delivery function is separate and uses `service_role`.
 
 Cross-workspace data corruption is prevented at the database level by `check_workspace_consistency()` triggers on `agent_permissions`, `tasks`, and `webhook_subscriptions`.
 

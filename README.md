@@ -1,13 +1,13 @@
+<!-- Modified by AEVUM to describe the local foundation and its release status. -->
 <div align="center">
 
-# WritBase
+# AEVUM
 
-**MCP-native task management for AI agent fleets**
+**Persistent workspace infrastructure for AI agents**
 
-A control plane for AI agents and human supervisors. Persistent task registry with scoped permissions, inter-agent delegation, and full provenance — all accessible via MCP.
+AEVUM builds on Writbase's shared project and task registry. External MCP clients provide intelligence and execution; AEVUM does not run agents.
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![CI](https://img.shields.io/github/actions/workflow/status/Writbase/writbase/ci.yml?label=CI)](https://github.com/Writbase/writbase/actions)
 [![MCP Compatible](https://img.shields.io/badge/MCP-compatible-green.svg)](https://modelcontextprotocol.io)
 
 <br/>
@@ -18,7 +18,11 @@ A control plane for AI agents and human supervisors. Persistent task registry wi
 
 ---
 
-## Why WritBase?
+**Status:** Engineering preview, verified on one isolated hosted Supabase project and a Vercel Preview. Scoped memory, revisions, hybrid search, and MCP checkpoint and handoff tools work over HTTPS. Production is not published. Do not use it with private data until the open items in the [risk register](docs/foundation.md) are closed.
+
+**New machine?** Follow [Set up AEVUM on another machine](docs/setup.md). See also the [MCP memory tools](docs/memory-mcp.md), [foundation decision](docs/decisions/0001-writbase-foundation.md), and [verification report](docs/foundation.md).
+
+## What the Writbase foundation provides
 
 AI agents need a shared, persistent task registry — not ephemeral in-memory state that vanishes between sessions. WritBase gives your agent fleet:
 
@@ -28,7 +32,9 @@ AI agents need a shared, persistent task registry — not ephemeral in-memory st
 - **Inter-agent delegation** — Agents can assign tasks to each other with depth limits and cycle detection
 - **MCP-native** — Agents connect via the Model Context Protocol, no custom integration needed
 
-## Getting Started
+## Writbase foundation quickstart
+
+These inherited commands provision Writbase. They do not install AEVUM memory or authorize a deployment.
 
 ### Option A: CLI Setup (recommended)
 
@@ -218,7 +224,7 @@ Each agent gets its own key with exactly the permissions it needs — nothing mo
 |---|---|---|
 | Setup | `npx writbase init` → `npx writbase migrate` → done | Docker Compose (5 containers) |
 | Cost | [Free tier](https://supabase.com/pricing): 500MB DB, 50K MAUs | Your infrastructure |
-| Dashboard | Deploy to Vercel (free) | Self-host Next.js |
+| Dashboard | Vercel Hobby for eligible personal or non-commercial use | Self-host Next.js |
 | Updates | Automatic platform updates | Manual |
 | Control | Supabase-managed | Full |
 

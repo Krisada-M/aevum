@@ -74,6 +74,8 @@ When a manager grants permissions, the system checks that the manager's own perm
 
 A **single row** of the manager's permissions must fully cover each granted row. Permissions are **never combined** across the manager's rows.
 
+Managers only see grants within their project and department scopes. Revoking or replacing an existing grant also requires a single row that covers its current flags. The target must be in the same workspace, and managers cannot change their own grants.
+
 ### Rules per granted row
 
 1. **Same project**: Manager must have a permission row for the same `project_id`
