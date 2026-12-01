@@ -20,7 +20,74 @@ AEVUM builds on Writbase's shared project and task registry. External MCP client
 
 **Status:** Engineering preview, running as a single-user deployment: one hosted Supabase project (sign-up closed) and a Vercel production deployment of the dashboard. Scoped memory, revisions, hybrid search, and MCP checkpoint and handoff tools work over HTTPS. Several items are still open, including a review of the dashboard RPC authorization, so do not invite other users or store sensitive data until the [risk register](docs/foundation.md) is closed.
 
-**New machine?** Run `scripts/setup.sh` after cloning, or follow [Set up AEVUM on another machine](docs/setup.md). See also the [MCP memory tools](docs/memory-mcp.md), [foundation decision](docs/decisions/0001-writbase-foundation.md), and [verification report](docs/foundation.md).
+**New machine?** [Connect an MCP client](#connect-to-hosted-aevum) without cloning. To run the dashboard locally, follow [Set up AEVUM on another machine](docs/setup.md). See also [MCP memory tools](docs/memory-mcp.md), the [foundation decision](docs/decisions/0001-writbase-foundation.md), and the [verification report](docs/foundation.md).
+
+## Connect to hosted AEVUM
+
+No repo clone or Supabase CLI login is needed. In [Agent Keys](https://aevum-lac.vercel.app/agent-keys), create a separate `wb_…` key for each client and save it when shown.
+
+For full access to project `aevum`, choose **Manager**, then **Permissions → Add Permission**. Select `aevum`, leave Department unset, and enable **Read, Create, Update, Assign, Comment, and Archive**. Use a Worker key with fewer permissions if the client only needs to work on tasks. A Manager key is not a Supabase admin key; [workspace-wide memory access is a separate grant](docs/memory-mcp.md#tools).
+
+### Claude Code
+
+Run in Bash (including WSL). If replacing an existing user-level entry, run `claude mcp remove --scope user aevum` first.
+
+```bash
+(
+  read -rsp 'AEVUM Agent Key: ' key || exit 1
+  printf '\n'
+  claude mcp add --transport http --scope user aevum \
+    https://zlxyuzhpymjlobkozofi.supabase.co/functions/v1/mcp-server/mcp \
+    --header "Authorization: Bearer ${key:?Agent Key required}" &&
+  claude mcp list
+)
+```
+
+### OMP (Oh My Pi)
+
+Merge this `aevum` entry into `mcpServers` in `~/.omp/agent/mcp.json`. For a named profile, use its `~/.omp/profiles/<name>/agent/mcp.json` instead. Keep `${AEVUM_AGENT_KEY}` literal in the file.
+
+```json
+{
+  "mcpServers": {
+    "aevum": {
+      "type": "http",
+      "url": "https://zlxyuzhpymjlobkozofi.supabase.co/functions/v1/mcp-server/mcp",
+      "headers": {
+        "Authorization": "Bearer ${AEVUM_AGENT_KEY}"
+      }
+    }
+  }
+}
+```
+
+Launch OMP from Bash with the key available for config discovery. Add `--profile <name>` if using a named profile.
+
+```bash
+(
+  read -rsp 'AEVUM Agent Key: ' key || exit 1
+  printf '\n'
+  AEVUM_AGENT_KEY="${key:?Agent Key required}" omp
+)
+```
+
+Inside OMP, run `/mcp test aevum`.
+
+### AGY (Antigravity CLI)
+
+Run in Bash. `agy mcp add` also updates an existing entry with the same name.
+
+```bash
+(
+  read -rsp 'AEVUM Agent Key: ' key || exit 1
+  printf '\n'
+  agy mcp add --type http --header "Authorization: Bearer ${key:?Agent Key required}" \
+    aevum https://zlxyuzhpymjlobkozofi.supabase.co/functions/v1/mcp-server/mcp &&
+  agy mcp list
+)
+```
+
+Claude Code and AGY save the header in local client config. Keep those files private, and never paste keys into chat or commit them. Open a new client session and ask it to call `info` on the `aevum` server to verify its role and project permissions.
 
 ## What the Writbase foundation provides
 
