@@ -1,6 +1,27 @@
 # Set up AEVUM on another machine
 
-This guide gets a fresh machine to the state that was verified on one hosted Supabase project: dashboard checks passing, database migrated, MCP endpoint deployed, and an MCP client connected. Production is out of scope. See the [deployment guide](deployment.md) and the [verification report](foundation.md) for limits.
+This guide gets a fresh machine to the state that was verified on one hosted Supabase project: dashboard checks passing, database migrated, MCP endpoint deployed, and an MCP client connected. See the [deployment guide](deployment.md) and the [verification report](foundation.md) for limits.
+
+## Quick start (one command)
+
+On Linux, macOS, or WSL with Node 22.12 or later:
+
+```bash
+git clone https://github.com/Krisada-M/aevum.git && cd aevum
+scripts/setup.sh
+```
+
+That checks your tools, installs dependencies, and creates `.env.local`. To also connect the dashboard and an MCP client to an existing deployment, pass its public values and your agent key:
+
+```bash
+AEVUM_MCP_KEY='wb_<uuid>_<hex>' scripts/setup.sh \
+  --supabase-url https://<ref>.supabase.co \
+  --publishable-key sb_publishable_... \
+  --mcp-url https://<ref>.supabase.co/functions/v1/mcp-server/mcp \
+  --check
+```
+
+Leave `AEVUM_MCP_KEY` out to be asked for it with hidden input. The script tests the key against the endpoint first and stops without saving it if the endpoint refuses it. A good key is saved to `~/.config/aevum/mcp.env` (mode 600) and registered with Claude Code when `claude` is installed. `--check` also runs the typecheck and unit tests. Run `scripts/setup.sh --help` for every option. The sections below explain each step and what the script does not do (database migration, function deploy, Vercel).
 
 ## 1. Tools
 
@@ -9,7 +30,7 @@ This guide gets a fresh machine to the state that was verified on one hosted Sup
 | Git | any recent | clone |
 | Node.js and npm | Node 22.12 or later (verified on 24.21), npm 12.2 | dashboard, tests |
 | Deno | 2.x (verified on 2.9.6) | Edge function tests and lint |
-| Supabase CLI | 3.4.0 | migrations, secrets, function deploy |
+| Supabase CLI | 3.4.0 (`npm install -g supabase@3.4.0` is available from npm; that install path was not tested) | migrations, secrets, function deploy |
 | Python 3 | 3.x (verified on 3.14) | two-session MCP acceptance script |
 | Vercel CLI | optional (verified on 68.0.0) | dashboard preview |
 | `psql` | optional | setting the restricted database password |

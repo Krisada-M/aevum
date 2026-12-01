@@ -20,7 +20,7 @@ AEVUM builds on Writbase's shared project and task registry. External MCP client
 
 **Status:** Engineering preview, running as a single-user deployment: one hosted Supabase project (sign-up closed) and a Vercel production deployment of the dashboard. Scoped memory, revisions, hybrid search, and MCP checkpoint and handoff tools work over HTTPS. Several items are still open, including a review of the dashboard RPC authorization, so do not invite other users or store sensitive data until the [risk register](docs/foundation.md) is closed.
 
-**New machine?** Follow [Set up AEVUM on another machine](docs/setup.md). See also the [MCP memory tools](docs/memory-mcp.md), [foundation decision](docs/decisions/0001-writbase-foundation.md), and [verification report](docs/foundation.md).
+**New machine?** Run `scripts/setup.sh` after cloning, or follow [Set up AEVUM on another machine](docs/setup.md). See also the [MCP memory tools](docs/memory-mcp.md), [foundation decision](docs/decisions/0001-writbase-foundation.md), and [verification report](docs/foundation.md).
 
 ## What the Writbase foundation provides
 
