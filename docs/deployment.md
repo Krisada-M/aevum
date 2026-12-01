@@ -93,6 +93,12 @@ Set these environment variables in Vercel:
 
 `vercel.json` sets the install command to `npm ci --ignore-scripts`. The default `npm install` runs the `prepare` script (`lefthook install`), which fails on Vercel because the CLI upload contains no `.git` directory. Deploy with `vercel deploy` for a Preview, and set the variables for the Preview environment only until the staging checks pass. The Hobby plan protects Preview URLs with Vercel Authentication. Use `vercel curl <path> --deployment <url>` to probe one. Supabase Auth must list the dashboard origin as its Site URL and an allowed redirect before email links work.
 
+**Production.** After the Preview checks pass, set the same two variables for the Production environment and run `vercel deploy --prod`. On Hobby the project's generated `*.vercel.app` production URL is public, while the team-named alias stays behind Vercel Authentication, so set the Supabase Site URL to the public one and list both as redirects. Production auto-deploy from git stays off: do not connect the repository.
+
+**Close sign-up.** The dashboard creates a workspace for every new Auth user, so leaving sign-up open on a public URL lets anyone consume the project's quota. For a private deployment declare `enable_signup = false` under `[auth]` in a minimal config directory and run `supabase config push`. The login page still shows its "Sign up" link, which now fails with `signup_disabled`. Add people from Supabase Studio instead (Authentication, Users).
+
+**Before every release** run `supabase db advisors --type security --level warn --remote` and read each warning. The local gate only fails on errors, and it did not report 8 inherited maintenance functions that the Data API could call.
+
 **Option B: Self-hosted**
 
 ```bash

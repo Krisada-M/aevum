@@ -69,9 +69,10 @@ project_id = "aevum-auth"
 [auth]
 site_url = "https://<your-dashboard-origin>"
 additional_redirect_urls = ["https://<your-dashboard-origin>/**"]
+enable_signup = false   # private deployment: every sign-up would otherwise create its own workspace
 ```
 
-`config push` leaves undeclared properties unchanged.
+`config push` leaves undeclared properties unchanged. After the database push, run `supabase db advisors --type security --level warn --remote` and read every warning; the local gate only fails on errors.
 
 ### Restricted database login for MCP
 
