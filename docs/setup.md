@@ -26,6 +26,8 @@ npm ci --ignore-scripts
 
 If npm 12 stops with `EALLOWREMOTE ... oxide-wasm32-wasi`, add `--allow-remote=all` to that one command. It is an npm 12.2 bug: the lockfile only contains `registry.npmjs.org` URLs. Do not change your npm configuration for it.
 
+If you regenerate `package-lock.json`, finish with npm 10 (`npx npm@10.9.2 install --package-lock-only --ignore-scripts`). A lockfile written only by npm 12.2 lacked the optional `@esbuild/*` platform entries, and `npm ci` then failed on npm 10 (the version bundled with Node 22, used by GitHub Actions). Check with `npx npm@10.9.2 ci --dry-run --ignore-scripts`.
+
 ```bash
 export NEXT_PUBLIC_SUPABASE_URL=https://placeholder.supabase.co NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=placeholder
 npx tsc --noEmit
