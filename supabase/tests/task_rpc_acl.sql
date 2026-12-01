@@ -1,7 +1,16 @@
 DO $$
 DECLARE
   grant_check record;
+  browser_role name;
 BEGIN
+  FOREACH browser_role IN ARRAY ARRAY['authenticated', 'anon']::name[]
+  LOOP
+    IF has_any_column_privilege(browser_role, 'public.tasks', 'INSERT, UPDATE')
+      OR has_table_privilege(browser_role, 'public.tasks', 'DELETE, TRUNCATE') THEN
+      RAISE EXCEPTION 'Browser role % has direct task mutation grants', browser_role;
+    END IF;
+  END LOOP;
+
   FOR grant_check IN
     SELECT * FROM (VALUES
       ('anon', 'create_task_with_event', false),
